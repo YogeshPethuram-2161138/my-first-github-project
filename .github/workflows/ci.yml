@@ -10,10 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build Application
+  verify:
+    name: Verify Runner
     runs-on: [self-hosted, Linux, X64]
-
     steps:
       - name: Verify Runner
         run: |
@@ -22,18 +21,33 @@ jobs:
           whoami
           pwd
 
+  build:
+    name: Build Application
+    needs: verify
+    runs-on: [self-hosted, Linux, X64]
+    steps:
       - name: Build
         run: |
           echo "Starting application build"
           mkdir -p build
           echo "Build successful" > build/result.txt
 
+  test:
+    name: Test Application
+    needs: build
+    runs-on: [self-hosted, Linux, X64]
+    steps:
       - name: Test
         run: |
           echo "Running tests"
           test -f build/result.txt
           echo "Tests passed"
 
+  complete:
+    name: Complete Pipeline
+    needs: test
+    runs-on: [self-hosted, Linux, X64]
+    steps:
       - name: Complete
         run: |
           echo "Pipeline completed successfully"
