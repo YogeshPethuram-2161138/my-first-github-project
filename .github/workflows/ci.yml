@@ -1,0 +1,39 @@
+name: My First GitHub Actions Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Application
+    runs-on: [self-hosted, Linux, X64]
+
+    steps:
+      - name: Verify Runner
+        run: |
+          echo "Running on self-hosted Ubuntu runner"
+          hostname
+          whoami
+          pwd
+
+      - name: Build
+        run: |
+          echo "Starting application build"
+          mkdir -p build
+          echo "Build successful" > build/result.txt
+
+      - name: Test
+        run: |
+          echo "Running tests"
+          test -f build/result.txt
+          echo "Tests passed"
+
+      - name: Complete
+        run: |
+          echo "Pipeline completed successfully"
