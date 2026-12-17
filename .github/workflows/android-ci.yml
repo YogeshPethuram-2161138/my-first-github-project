@@ -1,0 +1,61 @@
+name: Android Build Pipeline
+
+on:
+  push:
+    branches:
+      - android-app
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_HOME: ${{ vars.ANDROID_HOME }}
+  JAVA_HOME: ${{ vars.JAVA_HOME }}
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: [android-apps-runner]
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Runner
+        run: |
+          echo "Runner hostname:"
+          hostname
+
+          echo "Current user:"
+          whoami
+
+          echo "Working directory:"
+          pwd
+
+      - name: Verify Java
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME"
+          test -x "$JAVA_HOME/bin/java"
+          "$JAVA_HOME/bin/java" -version
+
+      - name: Verify Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+
+      - name: Verify Gradle Wrapper
+        run: |
+          ls -l gradlew
+          chmod +x gradlew
+
+      - name: Build Android Application
+        run: |
+          echo "Starting Android APK build"
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK
+        run: |
+          echo "Checking generated APK"
+          find app/build/outputs/apk -type f -name "*.apk"
+          test -f app/build/outputs/apk/debug/app-debug.apk
