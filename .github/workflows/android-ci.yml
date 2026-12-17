@@ -23,6 +23,7 @@ env:
   ANDROID_SDK_ROOT: ${{ vars.ANDROID_SDK_ROOT }}
   ANDROID_HOME: ${{ vars.ANDROID_HOME }}
   JAVA_HOME: ${{ vars.JAVA_HOME }}
+  NODE_EXTRA_CA_CERTS: ${{ vars.NODE_EXTRA_CA_CERTS }}
   BUILD_VARIANT: ${{ inputs.build_variant || 'debug' }}
 
 jobs:
