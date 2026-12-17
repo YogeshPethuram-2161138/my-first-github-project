@@ -1,10 +1,10 @@
+
 name: Android Build Pipeline
 
 on:
   push:
     branches:
       - android-app
-
   workflow_dispatch:
     inputs:
       build_variant:
@@ -28,6 +28,12 @@ on:
 permissions:
   contents: read
 
+# Control concurrent workflow executions
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+# Global environment variables
 env:
   ANDROID_SDK_ROOT: ${{ vars.ANDROID_SDK_ROOT }}
   ANDROID_HOME: ${{ vars.ANDROID_HOME }}
@@ -40,73 +46,184 @@ env:
 jobs:
   build:
     name: Build Android APK
-    runs-on: [android-apps-runner]
+    runs-on: [self-hosted, android-apps-runner]
+    timeout-minutes: 60
 
     steps:
+
+      # 1. Checkout source code
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. Verify runner
       - name: Verify Runner
+        shell: bash
         run: |
-          echo "Runner hostname:"
-          hostname
+          set -euo pipefail
 
-          echo "Current user:"
-          whoami
+          echo "Runner hostname: $(hostname)"
+          echo "Current user: $(whoami)"
+          echo "Working directory: $(pwd)"
+          echo "Operating system: $(uname -a)"
 
-          echo "Working directory:"
-          pwd
-
+      # 3. Verify Java
       - name: Verify Java
+        shell: bash
         run: |
+          set -euo pipefail
+
+          if [[ -z "$JAVA_HOME" || ! -x "$JAVA_HOME/bin/java" ]]; then
+            echo "::error::Invalid JAVA_HOME: $JAVA_HOME"
+            exit 1
+          fi
+
           echo "JAVA_HOME=$JAVA_HOME"
-          test -x "$JAVA_HOME/bin/java"
           "$JAVA_HOME/bin/java" -version
 
+      # 4. Verify Android SDK
       - name: Verify Android SDK
+        shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          test -d "$ANDROID_HOME"
+          set -euo pipefail
 
+          if [[ -z "$ANDROID_SDK_ROOT" || ! -d "$ANDROID_SDK_ROOT" ]]; then
+            echo "::error::Android SDK not found: $ANDROID_SDK_ROOT"
+            exit 1
+          fi
+
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
+          for dir in platforms build-tools platform-tools; do
+            if [[ ! -d "$ANDROID_SDK_ROOT/$dir" ]]; then
+              echo "::error::Missing Android SDK directory: $dir"
+              exit 1
+            fi
+          done
+
+          echo "Installed SDK packages:"
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --list_installed
+
+      # 5. Verify Gradle Wrapper
       - name: Verify Gradle Wrapper
+        shell: bash
         run: |
-          ls -l gradlew
+          set -euo pipefail
+
+          if [[ ! -f gradlew ]]; then
+            echo "::error::Gradle wrapper not found"
+            exit 1
+          fi
+
           chmod +x gradlew
 
+          ls -l gradlew
+          ./gradlew --version
+
+      # 6. Configure Gradle caching
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      # 7. Validate build parameters
+      - name: Validate Build Parameters
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          [[ "$BUILD_VARIANT" =~ ^(debug|release)$ ]] || {
+            echo "::error::Invalid build variant: $BUILD_VARIANT"
+            exit 1
+          }
+
+          [[ "$BUILD_TYPE" =~ ^(incremental|clean)$ ]] || {
+            echo "::error::Invalid build type: $BUILD_TYPE"
+            exit 1
+          }
+
+          echo "Build variant: $BUILD_VARIANT"
+          echo "Build type: $BUILD_TYPE"
+
+      # 8. Build Android application
       - name: Build Android Application
+        shell: bash
         run: |
-          echo "Selected build variant: $BUILD_VARIANT"
-          echo "Selected build type: $BUILD_TYPE"
+          set -euo pipefail
 
-          if [ "$BUILD_TYPE" = "clean" ]; then
-            echo "Performing Gradle clean"
-            ./gradlew clean --no-daemon --stacktrace
-          fi
-
-          if [ "$BUILD_VARIANT" = "release" ]; then
-            echo "Building Release APK"
-            ./gradlew assembleRelease --no-daemon --stacktrace
+          if [[ "$BUILD_VARIANT" == "release" ]]; then
+            GRADLE_TASK="assembleRelease"
           else
-            echo "Building Debug APK"
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            GRADLE_TASK="assembleDebug"
           fi
 
+          echo "Selected Gradle task: $GRADLE_TASK"
+
+          if [[ "$BUILD_TYPE" == "clean" ]]; then
+            echo "Performing clean build"
+
+            ./gradlew clean "$GRADLE_TASK" \
+              --stacktrace \
+              --console=plain
+          else
+            echo "Performing incremental build"
+
+            ./gradlew "$GRADLE_TASK" \
+              --stacktrace \
+              --console=plain
+          fi
+
+      # 9. Verify and prepare APK artifacts
       - name: Verify APK
+        shell: bash
         run: |
-          echo "Checking generated APK"
+          set -euo pipefail
 
-          find app/build/outputs/apk -type f -name "*.apk"
+          APK_DIR="app/build/outputs/apk"
+          ARTIFACT_DIR="artifacts"
 
-          if [ "$BUILD_VARIANT" = "release" ]; then
-            test -n "$(find app/build/outputs/apk/release -type f -name '*.apk' -print -quit)"
-          else
-            test -f app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p "$ARTIFACT_DIR"
+
+          if [[ ! -d "$APK_DIR" ]]; then
+            echo "::error::APK output directory not found"
+            exit 1
           fi
 
+          APK_COUNT=0
+
+          while IFS= read -r -d '' apk; do
+            relative_path="${apk#"$APK_DIR"/}"
+
+            mkdir -p "$ARTIFACT_DIR/$(dirname "$relative_path")"
+
+            cp "$apk" "$ARTIFACT_DIR/$relative_path"
+
+            echo "Generated APK: $apk"
+            du -h "$apk"
+
+            ((APK_COUNT+=1))
+          done < <(find "$APK_DIR" -type f -name '*.apk' -print0)
+
+          if [[ "$APK_COUNT" -eq 0 ]]; then
+            echo "::error::No APK files generated"
+            exit 1
+          fi
+
+          echo "Total APK files generated: $APK_COUNT"
+
+          {
+            echo "## Android Build Summary"
+            echo ""
+            echo "- Variant: $BUILD_VARIANT"
+            echo "- Build type: $BUILD_TYPE"
+            echo "- Total APK files: $APK_COUNT"
+            echo ""
+            echo "### Generated APKs"
+            find "$ARTIFACT_DIR" -type f -name '*.apk' | sed 's#^#- #'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 10. Upload APK artifacts
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: android-apk-${{ env.BUILD_VARIANT }}
-          path: app/build/outputs/apk/${{ env.BUILD_VARIANT }}/*.apk
+          name: android-apk-${{ env.BUILD_VARIANT }}-${{ github.run_number }}
+          path: artifacts/
           retention-days: 2
           if-no-files-found: error
