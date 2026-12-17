@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     name: Verify Runner
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [android-apps-runner]
     steps:
       - name: Verify Runner
         run: |
