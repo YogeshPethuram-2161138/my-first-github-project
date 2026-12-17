@@ -10,6 +10,7 @@ permissions:
   contents: read
 
 env:
+  ANDROID_SDK_ROOT: ${{ vars.ANDROID_SDK_ROOT }}
   ANDROID_HOME: ${{ vars.ANDROID_HOME }}
   JAVA_HOME: ${{ vars.JAVA_HOME }}
 
