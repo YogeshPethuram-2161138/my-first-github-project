@@ -16,6 +16,15 @@ on:
           - release
         default: debug
 
+      build_type:
+        description: "Select build type"
+        required: true
+        type: choice
+        options:
+          - incremental
+          - clean
+        default: incremental
+
 permissions:
   contents: read
 
@@ -24,7 +33,9 @@ env:
   ANDROID_HOME: ${{ vars.ANDROID_HOME }}
   JAVA_HOME: ${{ vars.JAVA_HOME }}
   NODE_EXTRA_CA_CERTS: ${{ vars.NODE_EXTRA_CA_CERTS }}
+
   BUILD_VARIANT: ${{ inputs.build_variant || 'debug' }}
+  BUILD_TYPE: ${{ inputs.build_type || 'incremental' }}
 
 jobs:
   build:
@@ -65,10 +76,18 @@ jobs:
       - name: Build Android Application
         run: |
           echo "Selected build variant: $BUILD_VARIANT"
+          echo "Selected build type: $BUILD_TYPE"
+
+          if [ "$BUILD_TYPE" = "clean" ]; then
+            echo "Performing Gradle clean"
+            ./gradlew clean --no-daemon --stacktrace
+          fi
 
           if [ "$BUILD_VARIANT" = "release" ]; then
+            echo "Building Release APK"
             ./gradlew assembleRelease --no-daemon --stacktrace
           else
+            echo "Building Debug APK"
             ./gradlew assembleDebug --no-daemon --stacktrace
           fi
 
