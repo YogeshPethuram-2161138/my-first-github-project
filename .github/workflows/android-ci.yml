@@ -1,10 +1,10 @@
-
 name: Android Build Pipeline
 
 on:
   push:
     branches:
       - android-app
+
   workflow_dispatch:
     inputs:
       build_variant:
@@ -54,8 +54,8 @@ jobs:
       # 1. Checkout source code
       - name: Checkout Repository
         uses: actions/checkout@v4
-
-      # 2. Verify runner
+        
+      # 2. Verify runner and resources
       - name: Verify Runner
         shell: bash
         run: |
@@ -65,6 +65,12 @@ jobs:
           echo "Current user: $(whoami)"
           echo "Working directory: $(pwd)"
           echo "Operating system: $(uname -a)"
+
+          echo "Disk usage:"
+          df -h
+
+          echo "Memory usage:"
+          free -h
 
       # 3. Verify Java
       - name: Verify Java
@@ -119,7 +125,6 @@ jobs:
           fi
 
           chmod +x gradlew
-
           ls -l gradlew
           ./gradlew --version
 
@@ -142,7 +147,57 @@ jobs:
           echo "Build variant: $BUILD_VARIANT"
           echo "Build type: $BUILD_TYPE"
 
-      # 8. Build Android application
+      # # 8. Run JUnit unit tests
+      # - name: Run JUnit Unit Tests
+      #   shell: bash
+      #   run: |
+      #     set -euo pipefail
+
+      #     if [[ "$BUILD_VARIANT" == "release" ]]; then
+      #       TEST_TASK="testReleaseUnitTest"
+      #     else
+      #       TEST_TASK="testDebugUnitTest"
+      #     fi
+
+      #     echo "Running unit tests: $TEST_TASK"
+
+      #     ./gradlew "$TEST_TASK" \
+      #       --stacktrace \
+      #       --console=plain
+
+      # # 9. Run Android Lint
+      # - name: Run Android Lint
+      #   shell: bash
+      #   run: |
+      #     set -euo pipefail
+
+      #     if [[ "$BUILD_VARIANT" == "release" ]]; then
+      #       LINT_TASK="lintRelease"
+      #     else
+      #       LINT_TASK="lintDebug"
+      #     fi
+
+      #     echo "Running Android Lint: $LINT_TASK"
+
+      #     ./gradlew "$LINT_TASK" \
+      #       --stacktrace \
+      #       --console=plain
+
+      # 10. Upload test and lint reports
+      - name: Upload Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports-${{ github.run_number }}
+          path: |
+            app/build/test-results/
+            app/build/reports/tests/
+            app/build/reports/lint-results*
+            app/build/reports/lint/
+          retention-days: 2
+          if-no-files-found: warn
+
+      # 11. Build Android application
       - name: Build Android Application
         shell: bash
         run: |
@@ -170,13 +225,13 @@ jobs:
               --console=plain
           fi
 
-      # 9. Verify and prepare APK artifacts
+      # 12. Verify APK and report sizes
       - name: Verify APK
         shell: bash
         run: |
           set -euo pipefail
 
-          APK_DIR="app/build/outputs/apk"
+          APK_DIR="app/build/outputs/apk/$BUILD_VARIANT"
           ARTIFACT_DIR="artifacts"
 
           mkdir -p "$ARTIFACT_DIR"
@@ -187,6 +242,19 @@ jobs:
           fi
 
           APK_COUNT=0
+          TOTAL_SIZE=0
+
+          {
+            echo "## Android Build Summary"
+            echo ""
+            echo "- Variant: $BUILD_VARIANT"
+            echo "- Build type: $BUILD_TYPE"
+            echo ""
+            echo "### Generated APKs"
+            echo ""
+            echo "| APK File | Size (MB) |"
+            echo "|---|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
 
           while IFS= read -r -d '' apk; do
             relative_path="${apk#"$APK_DIR"/}"
@@ -195,10 +263,20 @@ jobs:
 
             cp "$apk" "$ARTIFACT_DIR/$relative_path"
 
-            echo "Generated APK: $apk"
-            du -h "$apk"
+            SIZE_BYTES=$(stat -c%s "$apk")
 
+            SIZE_MB=$(awk -v bytes="$SIZE_BYTES" \
+              'BEGIN {printf "%.2f", bytes/1048576}')
+
+            TOTAL_SIZE=$((TOTAL_SIZE + SIZE_BYTES))
             ((APK_COUNT+=1))
+
+            echo "APK: $relative_path"
+            echo "Size: $SIZE_MB MB"
+
+            echo "| $relative_path | $SIZE_MB |" \
+              >> "$GITHUB_STEP_SUMMARY"
+
           done < <(find "$APK_DIR" -type f -name '*.apk' -print0)
 
           if [[ "$APK_COUNT" -eq 0 ]]; then
@@ -206,20 +284,34 @@ jobs:
             exit 1
           fi
 
-          echo "Total APK files generated: $APK_COUNT"
+          TOTAL_MB=$(awk -v bytes="$TOTAL_SIZE" \
+            'BEGIN {printf "%.2f", bytes/1048576}')
 
           {
-            echo "## Android Build Summary"
             echo ""
-            echo "- Variant: $BUILD_VARIANT"
-            echo "- Build type: $BUILD_TYPE"
-            echo "- Total APK files: $APK_COUNT"
+            echo "**Total APK files:** $APK_COUNT"
             echo ""
-            echo "### Generated APKs"
-            find "$ARTIFACT_DIR" -type f -name '*.apk' | sed 's#^#- #'
+            echo "**Total APK size:** $TOTAL_MB MB"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # 10. Upload APK artifacts
+          echo "Total APK files: $APK_COUNT"
+          echo "Total APK size: $TOTAL_MB MB"
+
+      # 13. Generate SHA256 checksums
+      - name: Generate SHA256 Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Generating SHA256 checksums"
+
+          find artifacts -type f -name '*.apk' -print0 |
+          while IFS= read -r -d '' apk; do
+            sha256sum "$apk" > "${apk}.sha256"
+            cat "${apk}.sha256"
+          done
+
+      # 14. Upload APK artifacts
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
